@@ -1,0 +1,19 @@
+.DS_Store
+.idea/
+.vscode/
+.venv/
+*.egg-info/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+data/raw/*
+data/curated/*
+experiments/results/*
+!data/raw/.gitkeep
+!data/curated/.gitkeep
+!experiments/results/.gitkeep
+
+# vn.py runtime state may contain account credentials and trading records.
+.vntrader/*
+!.vntrader/vt_setting.json

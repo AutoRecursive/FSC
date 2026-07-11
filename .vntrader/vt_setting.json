@@ -1,0 +1,9 @@
+{
+    "database.name": "sqlite",
+    "database.database": "database.db",
+    "database.timezone": "Asia/Shanghai",
+    "log.active": true,
+    "log.console": true,
+    "log.file": true
+}
+
