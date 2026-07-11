@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-ASSET_GROUPS = {"a_share", "bond", "gold_commodity", "cross_border"}
+ASSET_GROUPS = {"a_share", "bond", "money", "gold_commodity", "cross_border"}
 
 
 @dataclass(frozen=True)

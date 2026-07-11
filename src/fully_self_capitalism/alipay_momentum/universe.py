@@ -25,6 +25,8 @@ def _direction_key(index_name: str) -> str:
 def _mapping_class(spec: ProductSpec) -> str:
     if spec.asset_group == "bond":
         return "债券指数/纯债基金"
+    if spec.asset_group == "money":
+        return "货币基金/余额宝"
     if spec.asset_group == "gold_commodity":
         return "黄金/商品ETF联接"
     if spec.asset_group == "cross_border":
