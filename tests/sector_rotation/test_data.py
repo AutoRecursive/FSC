@@ -28,7 +28,7 @@ def test_canonical_data_has_amount_and_catalog_metadata():
     assert not result["amount_estimated"].any()
 
 
-def test_missing_amount_is_conservatively_estimated_from_close_and_volume():
+def test_missing_amount_converts_tencent_lots_to_fund_units():
     bars = pd.DataFrame(
         {
             "date": pd.to_datetime(["2024-01-02"]),
@@ -40,7 +40,7 @@ def test_missing_amount_is_conservatively_estimated_from_close_and_volume():
         }
     )
     result = canonicalize_etf_bars(bars, SPEC)
-    assert result.loc[0, "amount"] == pytest.approx(110.0)
+    assert result.loc[0, "amount"] == pytest.approx(11_000.0)
     assert result.loc[0, "amount_estimated"]
 
 

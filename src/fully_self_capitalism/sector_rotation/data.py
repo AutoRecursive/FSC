@@ -30,9 +30,11 @@ def canonicalize_etf_bars(bars: pd.DataFrame, spec: ETFSpec) -> pd.DataFrame:
     if "amount" in frame:
         frame["amount"] = pd.to_numeric(frame["amount"], errors="coerce")
         frame["amount_estimated"] = frame["amount"].isna()
-        frame["amount"] = frame["amount"].fillna(frame["close"] * frame["volume"])
+        estimated = frame["close"] * frame["volume"] * 100
+        frame["amount"] = frame["amount"].fillna(estimated)
     else:
-        frame["amount"] = frame["close"] * frame["volume"]
+        # Tencent ETF volume is reported in 100-unit lots.
+        frame["amount"] = frame["close"] * frame["volume"] * 100
         frame["amount_estimated"] = True
     frame["symbol"] = spec.symbol
     frame["exchange"] = spec.exchange
