@@ -30,14 +30,28 @@ def synthetic_market() -> pd.DataFrame:
 
 
 def test_orders_execute_after_signal_and_equity_is_finite() -> None:
-    result = run_backtest(
-        synthetic_market(), StrategySettings(), CostModel(slippage_bps=0), 200_000
-    )
+    market = synthetic_market()
+    result = run_backtest(market, StrategySettings(), CostModel(slippage_bps=0), 200_000)
 
     assert result.equity["equity"].notna().all()
     assert not result.fills.empty
     assert (result.fills["date"] > result.fills["signal_date"]).all()
     assert result.equity["cash"].ge(0).all()
+
+    monthly = market.assign(month=market["date"].dt.to_period("M")).groupby("month")["date"].max()
+    ordinary_signals = result.fills.loc[
+        result.fills["reason"] == "monthly_rebalance", "signal_date"
+    ].drop_duplicates()
+    assert all(date == monthly.loc[date.to_period("M")] for date in ordinary_signals)
+
+
+def test_backtest_records_three_level_risk_exposure() -> None:
+    result = run_backtest(
+        synthetic_market(), StrategySettings(), CostModel(slippage_bps=0), 200_000
+    )
+
+    assert "risk_exposure" in result.equity
+    assert set(result.equity["risk_exposure"].unique()) <= {0.0, 0.5, 1.0}
 
 
 def test_evaluation_reports_explicit_acceptance_thresholds() -> None:

@@ -5,9 +5,9 @@ from dataclasses import dataclass
 import pandas as pd
 
 from .execution import Broker, Fill
-from .features import compute_features, compute_market_regime
+from .features import compute_features, compute_risk_exposure
 from .models import CostModel, StrategySettings
-from .portfolio import select_targets
+from .portfolio import select_buffered_targets
 
 
 @dataclass(frozen=True)
@@ -33,7 +33,9 @@ def _is_tradable(row: pd.Series, side: str) -> bool:
     return True
 
 
-def _fill_record(fill: Fill, date: pd.Timestamp, signal_date: pd.Timestamp) -> dict:
+def _fill_record(
+    fill: Fill, date: pd.Timestamp, signal_date: pd.Timestamp, reason: str
+) -> dict:
     return {
         "date": date,
         "signal_date": signal_date,
@@ -43,6 +45,7 @@ def _fill_record(fill: Fill, date: pd.Timestamp, signal_date: pd.Timestamp) -> d
         "price": fill.price,
         "fee": fill.fee,
         "value": fill.value,
+        "reason": reason,
     }
 
 
@@ -70,13 +73,14 @@ def run_backtest(
         bars["tradable"] = True
     features = compute_features(bars, settings)
     proxy = _index_proxy(bars) if index_close is None else index_close.sort_index()
-    regime = compute_market_regime(proxy, settings.market_ma_days)
+    risk_exposure = compute_risk_exposure(bars, proxy, settings)
 
     dates = pd.DatetimeIndex(bars["date"].drop_duplicates().sort_values())
     date_frame = pd.DataFrame({"date": dates})
-    signal_dates = set(date_frame.groupby(dates.to_period("W-FRI"))["date"].max())
+    signal_dates = set(date_frame.groupby(dates.to_period("M"))["date"].max())
     broker = Broker(initial_cash, costs, settings.lot_size)
-    pending: tuple[pd.Timestamp, pd.DataFrame] | None = None
+    pending: tuple[pd.Timestamp, pd.DataFrame, str] | None = None
+    holding_days: dict[str, int] = {}
     last_close: dict[str, float] = {}
     equity_rows: list[dict] = []
     fill_rows: list[dict] = []
@@ -95,7 +99,7 @@ def run_backtest(
         )
 
         if pending is not None:
-            signal_date, targets = pending
+            signal_date, targets, order_reason = pending
             weights = dict(zip(targets["code"], targets["weight"], strict=True))
             for code, position in list(broker.positions.items()):
                 if position.total <= 0 or code not in today.index:
@@ -110,7 +114,7 @@ def run_backtest(
                         code, excess, float(row["open"]), _is_tradable(row, "sell")
                     )
                     if fill.shares:
-                        fill_rows.append(_fill_record(fill, date, signal_date))
+                        fill_rows.append(_fill_record(fill, date, signal_date, order_reason))
 
             for row in targets.itertuples(index=False):
                 if row.code not in today.index:
@@ -128,7 +132,8 @@ def run_backtest(
                         _is_tradable(bar, "buy"),
                     )
                     if fill.shares:
-                        fill_rows.append(_fill_record(fill, date, signal_date))
+                        fill_rows.append(_fill_record(fill, date, signal_date, order_reason))
+                        holding_days.setdefault(row.code, 0)
             pending = None
 
         for row in today.itertuples():
@@ -148,15 +153,48 @@ def run_backtest(
                 "cash": broker.cash,
                 "holdings_value": holdings_value,
                 "equity": broker.cash + holdings_value,
+                "risk_exposure": float(risk_exposure.get(date, 0.0)),
             }
         )
 
-        if date in signal_dates:
-            candidates = features.loc[features["date"] == date]
-            market_strong = bool(regime.get(date, False))
-            pending = (date, select_targets(candidates, settings, market_strong=market_strong))
+        active_codes = {
+            code for code, position in broker.positions.items() if position.total > 0
+        }
+        for code in list(holding_days):
+            if code not in active_codes:
+                del holding_days[code]
+        for code in active_codes:
+            holding_days[code] = holding_days.get(code, 0) + 1
 
-    fill_columns = ["date", "signal_date", "code", "side", "shares", "price", "fee", "value"]
+        exposure = float(risk_exposure.get(date, 0.0))
+        if exposure == 0 and active_codes:
+            pending = (
+                date,
+                pd.DataFrame(columns=["code", "industry", "score", "final_score", "weight"]),
+                "risk_off",
+            )
+        elif date in signal_dates:
+            candidates = features.loc[features["date"] == date]
+            targets = select_buffered_targets(
+                candidates,
+                settings,
+                risk_exposure=exposure,
+                current_holdings=active_codes,
+                holding_days=holding_days,
+            )
+            pending = (date, targets, "monthly_rebalance")
+
+    fill_columns = [
+        "date",
+        "signal_date",
+        "code",
+        "side",
+        "shares",
+        "price",
+        "fee",
+        "value",
+        "reason",
+    ]
     holding_columns = ["date", "code", "shares", "value"]
     return BacktestResult(
         equity=pd.DataFrame(equity_rows),
