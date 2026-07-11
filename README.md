@@ -67,6 +67,15 @@ python experiments/multi_asset_defensive.py
 
 该实验优先控制回撤，不使用期权、期货、融券或杠杆 ETF。
 
+支付宝场外基金的四资产周/月对照：
+
+```powershell
+python experiments/alipay_fund_allocation.py
+```
+
+该实验将沪深 300、债券、黄金和货币 ETF 净值作为场外基金代理，并模拟持有期赎回费和
+C 类销售服务费。
+
 ## 示例研究
 
 沪深300 ETF 配对策略使用 `510300` 与 `159919` 的前复权日线、滚动对冲比率、价差 Z-score、下一交易日开盘执行、100 份整数交易单位和双边交易成本：
@@ -78,6 +87,31 @@ python experiments/csi300_etf_pairs.py
 输出保存在 `experiments/results/csi300_etf_pairs/`。这是统计套利研究基线，不代表无风险套利；分钟级价差、申赎、停牌、实际盘口冲击和最低佣金尚未进入当前日线模型。
 
 首轮结论和成本敏感性见 [研究报告](docs/research/csi300_etf_pairs.md)。
+
+## ETF 板块轮动研究
+
+广义板块 ETF 研究同时检验 5、10、20 日自身动量和板块间正负领先关系，并使用移动
+区块 bootstrap、FDR 校正和锁定样本外组合验证。运行命令：
+
+```powershell
+python experiments/etf_sector_rotation.py `
+  --capital 300000 `
+  --bootstrap-resamples 2000 `
+  --output experiments/results/etf-sector-rotation
+```
+
+首轮发现少量统计关系，但没有观察到相对纯动量组合的增量。详见
+[ETF 板块轮动报告](docs/research/etf-sector-rotation.md)。
+
+## 支付宝可映射的长周期动量
+
+大范围研究将 44 只普通零售 ETF 聚成 42 个方向，以 2015–2024 多轮 walk-forward 优化
+并保留 2025–2026 锁定测试。策略按支付宝未知净值、赎回到账、持有期赎回费和服务费
+模拟，输出方向级人工操作表，不假设可以直接场内交易。
+
+当前优化已在连续两轮无明显提升后停止。候选为 120 日月度动量、40% 股票风险预算；
+同时保留 40/40/10/10 股债金货币固定配置。详见
+[支付宝长周期动量报告](docs/research/alipay-accessible-momentum.md)。
 
 详细的职责边界、安全原则和迭代路线见 [架构设计](docs/architecture.md)。
 
