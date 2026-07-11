@@ -42,6 +42,31 @@ PYTHON=/path/to/python3.12 ./scripts/setup_macos.sh
 | `pytest` | 运行测试 |
 | `ruff check src tests` | 运行静态检查 |
 
+## A 股个人账户只做多研究
+
+新增的周度多因子基线只做多股票，模拟 T+1、100 股整手、最低佣金、印花税、
+过户费、滑点以及停牌/一字涨跌停。日线信号只使用决策日前已知数据，正常订单在下一
+交易日开盘执行。
+
+```powershell
+python -m fully_self_capitalism.data.baostock --start 2010-01-01 --end 2026-06-30
+python experiments/a_share_long_only.py `
+  --data data/curated/baostock/daily.parquet `
+  --output experiments/results/a_share_long_only
+```
+
+BaoStock 免费接口生成的元数据会明确标记历史退市证券和历史行业映射不完整，因此默认
+结果只能用于探索，不能标记为最终验收通过。研究门槛是锁定样本外年化收益不低于 8%、
+最大回撤不超过 20%，不是未来收益承诺。
+
+多资产低回撤研究使用普通宽基、行业、国债、货币和黄金 ETF：
+
+```powershell
+python experiments/multi_asset_defensive.py
+```
+
+该实验优先控制回撤，不使用期权、期货、融券或杠杆 ETF。
+
 ## 示例研究
 
 沪深300 ETF 配对策略使用 `510300` 与 `159919` 的前复权日线、滚动对冲比率、价差 Z-score、下一交易日开盘执行、100 份整数交易单位和双边交易成本：
