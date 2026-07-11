@@ -1,7 +1,11 @@
 import numpy as np
 import pandas as pd
 
-from fully_self_capitalism.a_share.features import compute_features, compute_market_regime
+from fully_self_capitalism.a_share.features import (
+    compute_features,
+    compute_market_regime,
+    compute_risk_exposure,
+)
 from fully_self_capitalism.a_share.models import StrategySettings
 
 
@@ -51,3 +55,45 @@ def test_market_regime_uses_only_prices_before_signal_date() -> None:
     changed_regime = compute_market_regime(changed, 200)
     pd.testing.assert_series_equal(baseline.iloc[:-1], changed_regime.iloc[:-1])
     assert bool(baseline.iloc[-1])
+
+
+def test_listing_age_filters_new_stocks() -> None:
+    frame = _market_frame().loc[lambda value: value["code"] == "sh.600000"]
+
+    result = compute_features(frame, StrategySettings())
+
+    assert result.iloc[248]["listing_days"] == 249
+    assert not bool(result.iloc[248]["tradable"])
+    assert result.iloc[249]["listing_days"] == 250
+    assert bool(result.iloc[249]["tradable"])
+
+
+def test_three_level_risk_exposure() -> None:
+    dates = pd.date_range("2019-01-01", periods=330, freq="B")
+    settings = StrategySettings()
+
+    def frame_with_slope(slope: float) -> pd.DataFrame:
+        return pd.concat(
+            [
+                pd.DataFrame(
+                    {
+                        "date": dates,
+                        "code": f"sh.600{number:03d}",
+                        "close": 20 + number + np.arange(len(dates)) * slope,
+                    }
+                )
+                for number in range(20)
+            ],
+            ignore_index=True,
+        )
+
+    rising_index = pd.Series(100 + np.arange(len(dates)) * 0.1, index=dates)
+    falling_index = pd.Series(200 - np.arange(len(dates)) * 0.1, index=dates)
+
+    strong = compute_risk_exposure(frame_with_slope(0.02), rising_index, settings)
+    neutral = compute_risk_exposure(frame_with_slope(-0.02), rising_index, settings)
+    weak = compute_risk_exposure(frame_with_slope(-0.02), falling_index, settings)
+
+    assert strong.iloc[-1] == 1.0
+    assert neutral.iloc[-1] == 0.5
+    assert weak.iloc[-1] == 0.0
