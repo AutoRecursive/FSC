@@ -105,6 +105,35 @@ def allocate_risk_budget(
             if bond_total >= 0.2:
                 break
 
+    # Redistribute weight clipped by asset/category caps instead of silently turning it into cash.
+    for _ in range(20):
+        remaining = 1 - float(weights.drop("cash").sum())
+        if remaining <= 1e-10:
+            break
+        capacities: dict[str, float] = {}
+        for code in valid.index:
+            spec = specs[code]
+            category_members = {
+                "stock": stock,
+                "bond": bonds,
+                "gold": gold,
+            }[spec.category]
+            category_cap = {"stock": 0.6, "bond": 0.8, "gold": 0.2}[spec.category]
+            capacity = min(
+                0.3 - weights[code],
+                category_cap - float(weights[category_members].sum()),
+            )
+            if spec.industry:
+                capacity = min(capacity, 0.2 - float(weights[industry].sum()))
+            if capacity > 1e-10:
+                capacities[code] = capacity
+        if not capacities:
+            break
+        preference = inverse.reindex(capacities).clip(lower=0)
+        proposed = remaining * preference / preference.sum()
+        for code, amount in proposed.items():
+            weights[code] += min(float(amount), capacities[code])
+
     active = weights.drop("cash").loc[lambda values: values.gt(0)]
     covariance = sample[active.index].tail(settings.covariance_days).cov() * 252
     portfolio_volatility = float(np.sqrt(active @ covariance @ active))

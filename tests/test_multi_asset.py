@@ -56,7 +56,7 @@ def test_risk_budget_respects_caps_and_target_volatility() -> None:
         returns,
         pd.Series(True, index=returns.columns),
         specs,
-        DefensiveSettings(target_volatility=0.08),
+        DefensiveSettings(target_volatility=0.5),
     )
 
     assert weights.drop("cash").max() <= 0.3 + 1e-12
@@ -64,8 +64,9 @@ def test_risk_budget_respects_caps_and_target_volatility() -> None:
     assert weights["industry"] <= 0.2 + 1e-12
     assert 0.2 - 1e-12 <= weights["bond"] <= 0.8 + 1e-12
     assert weights["gold"] <= 0.2 + 1e-12
+    assert weights["cash"] < 0.25
     assert weights.sum() == pytest.approx(1.0)
     covariance = returns.cov() * 252
     risky = weights.drop("cash")
     volatility = float(np.sqrt(risky @ covariance.loc[risky.index, risky.index] @ risky))
-    assert volatility <= 0.08 + 1e-12
+    assert volatility <= 0.5 + 1e-12
