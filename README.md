@@ -79,6 +79,21 @@ python experiments/csi300_etf_pairs.py
 
 首轮结论和成本敏感性见 [研究报告](docs/research/csi300_etf_pairs.md)。
 
+## ETF 板块轮动研究
+
+广义板块 ETF 研究同时检验 5、10、20 日自身动量和板块间正负领先关系，并使用移动
+区块 bootstrap、FDR 校正和锁定样本外组合验证。运行命令：
+
+```powershell
+python experiments/etf_sector_rotation.py `
+  --capital 300000 `
+  --bootstrap-resamples 2000 `
+  --output experiments/results/etf-sector-rotation
+```
+
+首轮发现少量统计关系，但没有观察到相对纯动量组合的增量。详见
+[ETF 板块轮动报告](docs/research/etf-sector-rotation.md)。
+
 详细的职责边界、安全原则和迭代路线见 [架构设计](docs/architecture.md)。
 
 > 本项目是研究工具，不构成投资建议。回测结果不是未来收益的保证。
