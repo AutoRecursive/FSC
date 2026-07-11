@@ -39,3 +39,13 @@ def test_asset_groups_remain_separate():
         )
     )
     assert set(result.asset_group) == {"a_share", "bond"}
+
+
+def test_highly_overlapping_chip_indices_share_one_direction():
+    result = build_direction_universe(
+        (
+            _product("512480", "半导体ETF", "中证全指半导体"),
+            ProductSpec("159995", "sz", "芯片ETF", "国证芯片", "a_share"),
+        )
+    )
+    assert result.direction.nunique() == 1

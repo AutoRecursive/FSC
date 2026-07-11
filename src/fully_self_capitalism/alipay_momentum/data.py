@@ -14,6 +14,19 @@ from .models import ProductSpec
 from .universe import build_direction_universe
 
 
+def trim_nonpositive_adjusted_prefix(bars: pd.DataFrame) -> pd.DataFrame:
+    """Keep a continuous positive suffix when old forward-adjusted prices cross zero."""
+    prices = bars[["open", "close", "high", "low"]]
+    invalid = (prices <= 0).any(axis=1) | prices.isna().any(axis=1)
+    if not invalid.any():
+        return bars.copy()
+    last_invalid = bars.index[invalid].max()
+    result = bars.loc[bars.index > last_invalid].copy()
+    if result.empty:
+        raise ValueError("no positive adjusted-price suffix remains")
+    return result
+
+
 def attach_direction_metadata(bars: pd.DataFrame, universe: pd.DataFrame) -> pd.DataFrame:
     """Attach one stable direction and Alipay mapping class to every ETF bar."""
     required = {"symbol", "direction", "asset_group", "mapping_class"}
@@ -63,8 +76,9 @@ def download_retail_history(
             continue
         path = _download_with_retry(spec, raw_dir / f"{spec.symbol}.qfq.json", start_year)
         direction = universe.loc[universe["symbol"].eq(spec.symbol), "direction"].iloc[0]
+        loaded = trim_nonpositive_adjusted_prefix(load_daily(path))
         canonical = canonicalize_etf_bars(
-            load_daily(path),
+            loaded,
             ETFSpec(spec.symbol, spec.exchange, direction, spec.name),
         )
         frames.append(canonical)

@@ -18,6 +18,8 @@ def _direction_key(index_name: str) -> str:
         "csi300": "沪深300",
         "hs300": "沪深300",
         "沪深三百": "沪深300",
+        "中证全指半导体": "半导体芯片",
+        "国证芯片": "半导体芯片",
     }
     return aliases.get(key, key)
 

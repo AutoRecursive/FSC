@@ -10,6 +10,7 @@ import pandas as pd
 
 from fully_self_capitalism.alipay_momentum.backtest import (
     backtest_candidate,
+    backtest_static,
     summarize_backtest,
 )
 from fully_self_capitalism.alipay_momentum.evaluation import (
@@ -23,6 +24,7 @@ from fully_self_capitalism.alipay_momentum.walk_forward import (
     WalkForwardWindow,
     build_walk_forward_windows,
 )
+from fully_self_capitalism.research.fund_execution import FundFeeModel
 
 LOCKED_START = pd.Timestamp("2025-01-01")
 
@@ -54,6 +56,91 @@ def _validation_score(metrics: dict[str, float]) -> tuple[float, float, float]:
     return drawdown_gate, metrics["calmar"], -metrics["turnover"]
 
 
+def _direction_at(features: pd.DataFrame, date: pd.Timestamp, text: str) -> str | None:
+    available = features.loc[features["date"].le(date)]
+    exact = available.loc[available["direction"].str.rsplit(":", n=1).str[-1].eq(text)]
+    if not exact.empty:
+        return str(exact.iloc[-1]["direction"])
+    rows = available.loc[available["direction"].str.contains(text, regex=False)]
+    return None if rows.empty else str(rows.iloc[-1]["direction"])
+
+
+def _benchmark_results(
+    features: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp
+) -> dict[str, dict[str, float]]:
+    range_dates = features.loc[features["date"].between(start, end), "date"]
+    first_date = pd.Timestamp(range_dates.min())
+    csi300 = _direction_at(features, first_date, "沪深300")
+    bond = _direction_at(features.loc[features["asset_group"].eq("bond")], first_date, "国债")
+    gold = _direction_at(
+        features.loc[features["asset_group"].eq("gold_commodity")], first_date, "黄金"
+    )
+    money_rows = features.loc[
+        features["date"].le(first_date) & features["asset_group"].eq("money"), "direction"
+    ]
+    money = None if money_rows.empty else str(money_rows.iloc[-1])
+    fixed_weights = {
+        direction: weight
+        for direction, weight in ((csi300, 0.4), (bond, 0.4), (gold, 0.1), (money, 0.1))
+        if direction is not None
+    }
+    available_stocks = features.loc[
+        features["date"].eq(first_date) & features["asset_group"].eq("a_share"), "direction"
+    ].unique()
+    equal_weights = (
+        {direction: 1 / len(available_stocks) for direction in available_stocks}
+        if len(available_stocks)
+        else {}
+    )
+    csi_weights = {csi300: 1.0} if csi300 is not None else {}
+    return {
+        "fixed": summarize_backtest(backtest_static(features, fixed_weights, start=start, end=end)),
+        "csi300": summarize_backtest(backtest_static(features, csi_weights, start=start, end=end)),
+        "equal": summarize_backtest(backtest_static(features, equal_weights, start=start, end=end)),
+    }
+
+
+def _fixed_targets(features: pd.DataFrame, as_of: pd.Timestamp) -> pd.DataFrame:
+    definitions = (
+        (_direction_at(features, as_of, "沪深300"), 0.4, "沪深300指数/ETF联接"),
+        (
+            _direction_at(features.loc[features["asset_group"].eq("bond")], as_of, "国债"),
+            0.4,
+            "债券指数/纯债基金",
+        ),
+        (
+            _direction_at(
+                features.loc[features["asset_group"].eq("gold_commodity")], as_of, "黄金"
+            ),
+            0.1,
+            "黄金/商品ETF联接",
+        ),
+    )
+    rows = [
+        {
+            "direction": direction,
+            "mapping_class": mapping,
+            "target_weight": weight,
+            "reason": "长周期牛熊验证后的低频固定配置",
+        }
+        for direction, weight, mapping in definitions
+        if direction is not None
+    ]
+    money_rows = features.loc[features["date"].le(as_of) & features["asset_group"].eq("money")]
+    money_direction = (
+        str(money_rows.iloc[-1]["direction"]) if not money_rows.empty else "money:cash"
+    )
+    rows.append(
+        {
+            "direction": money_direction,
+            "mapping_class": "货币基金/余额宝",
+            "target_weight": 1 - sum(row["target_weight"] for row in rows),
+            "reason": "现金缓冲与赎回到账管理",
+        }
+    )
+    return pd.DataFrame(rows)
+
+
 def _evaluate_family(
     features: pd.DataFrame,
     windows: tuple[WalkForwardWindow, ...],
@@ -81,6 +168,8 @@ def _evaluate_family(
             start=window.test_start,
             end=window.test_end,
         )
+        outer_metrics = summarize_backtest(outer)
+        benchmarks = _benchmark_results(features, window.test_start, window.test_end)
         rows.append(
             {
                 "round": round_name,
@@ -89,7 +178,15 @@ def _evaluate_family(
                 "test_end": window.test_end,
                 **asdict(winner),
                 **{f"validation_{key}": value for key, value in validation_metrics.items()},
-                **summarize_backtest(outer),
+                **outer_metrics,
+                "fixed_annual_return": benchmarks["fixed"]["annual_return"],
+                "fixed_max_drawdown": benchmarks["fixed"]["max_drawdown"],
+                "csi300_annual_return": benchmarks["csi300"]["annual_return"],
+                "csi300_max_drawdown": benchmarks["csi300"]["max_drawdown"],
+                "equal_annual_return": benchmarks["equal"]["annual_return"],
+                "equal_max_drawdown": benchmarks["equal"]["max_drawdown"],
+                "annual_excess": outer_metrics["annual_return"]
+                - benchmarks["fixed"]["annual_return"],
             }
         )
     return pd.DataFrame(rows), selected
@@ -97,7 +194,7 @@ def _evaluate_family(
 
 def _aggregate(metrics: pd.DataFrame) -> dict[str, float]:
     return {
-        "median_excess": float(metrics["annual_return"].median()),
+        "median_excess": float(metrics["annual_excess"].median()),
         "calmar": float(metrics["calmar"].median()),
         "worst_drawdown": float(metrics["max_drawdown"].min()),
         "turnover": float(metrics["turnover"].median()),
@@ -149,6 +246,7 @@ def run_experiment(
     ledger_rows = []
     stop_inputs: list[OptimizationResult] = []
     previous: dict[str, float] | None = None
+    champion_family = (base,)
     for round_number, dimension in enumerate(dimensions):
         family = _round_candidates(base, dimension)
         metrics, selected = _evaluate_family(features, windows, family, dimension)
@@ -177,6 +275,7 @@ def run_experiment(
             else None
         )
         if improvement.material:
+            champion_family = family
             if dimension == "execution":
                 pairs = [(candidate.frequency, candidate.risk_reduction) for candidate in selected]
                 frequency, risk = mode(pairs)
@@ -198,13 +297,73 @@ def run_experiment(
         if decision.stop:
             break
 
+    final_validation_start = max(pd.Timestamp("2024-01-01"), development_dates[-252])
+    final_scored = []
+    for candidate in champion_family:
+        validation = backtest_candidate(
+            features,
+            candidate,
+            start=final_validation_start,
+            end=development_dates[-1],
+        )
+        final_scored.append((_validation_score(summarize_backtest(validation)), candidate))
+    _, base = max(final_scored, key=lambda item: item[0])
     locked = backtest_candidate(
         features,
         base,
         start=LOCKED_START,
         end=pd.Timestamp(features["date"].max()),
     )
-    locked_metrics = pd.DataFrame([{**asdict(base), **summarize_backtest(locked)}])
+    locked_summary = summarize_backtest(locked)
+    double_fee = summarize_backtest(
+        backtest_candidate(
+            features,
+            base,
+            start=LOCKED_START,
+            end=pd.Timestamp(features["date"].max()),
+            fees=FundFeeModel(annual_service_rate=0.008, redemption_multiplier=2.0),
+        )
+    )
+    locked_benchmarks = _benchmark_results(
+        features, LOCKED_START, pd.Timestamp(features["date"].max())
+    )
+    locked_metrics = pd.DataFrame(
+        [
+            {
+                **asdict(base),
+                **locked_summary,
+                "fixed_annual_return": locked_benchmarks["fixed"]["annual_return"],
+                "fixed_max_drawdown": locked_benchmarks["fixed"]["max_drawdown"],
+                "csi300_annual_return": locked_benchmarks["csi300"]["annual_return"],
+                "csi300_max_drawdown": locked_benchmarks["csi300"]["max_drawdown"],
+                "equal_annual_return": locked_benchmarks["equal"]["annual_return"],
+                "equal_max_drawdown": locked_benchmarks["equal"]["max_drawdown"],
+                "annual_excess": locked_summary["annual_return"]
+                - locked_benchmarks["fixed"]["annual_return"],
+                "double_fee_annual_return": double_fee["annual_return"],
+                "double_fee_max_drawdown": double_fee["max_drawdown"],
+            }
+        ]
+    )
+    neighbors = []
+    neighbor_candidates = {
+        replace(base, lookback=lookback, top_k=top_k, stock_budget=budget)
+        for lookback in (60, 120)
+        for top_k in (1, 2)
+        for budget in (0.3, 0.4, 0.5)
+    }
+    for candidate in sorted(
+        neighbor_candidates,
+        key=lambda item: (item.lookback, item.top_k, item.stock_budget),
+    ):
+        result = backtest_candidate(
+            features,
+            candidate,
+            start=LOCKED_START,
+            end=pd.Timestamp(features["date"].max()),
+        )
+        neighbors.append({**asdict(candidate), **summarize_backtest(result)})
+    neighbor_metrics = pd.DataFrame(neighbors)
     latest_targets = locked.targets.loc[
         locked.targets["signal_date"].eq(locked.targets["signal_date"].max())
     ].copy()
@@ -212,6 +371,12 @@ def run_experiment(
     positions = pd.DataFrame(columns=["direction", "value", "holding_days"])
     actions = build_action_sheet(
         latest_targets,
+        positions,
+        portfolio_value=100_000,
+        as_of=pd.Timestamp(features["date"].max()).date(),
+    )
+    fallback_actions = build_action_sheet(
+        _fixed_targets(features, pd.Timestamp(features["date"].max())),
         positions,
         portfolio_value=100_000,
         as_of=pd.Timestamp(features["date"].max()).date(),
@@ -225,14 +390,18 @@ def run_experiment(
         "regime_metrics": output / "regime_metrics.parquet",
         "optimization_ledger": output / "optimization_ledger.parquet",
         "locked_metrics": output / "locked_metrics.parquet",
+        "neighbor_metrics": output / "neighbor_metrics.parquet",
         "actions": output / "actions.parquet",
+        "fallback_actions": output / "fallback_actions.parquet",
         "manifest": output / "manifest.json",
     }
     window_metrics.to_parquet(paths["window_metrics"], index=False)
     regime_metrics.to_parquet(paths["regime_metrics"], index=False)
     pd.DataFrame(ledger_rows).to_parquet(paths["optimization_ledger"], index=False)
     locked_metrics.to_parquet(paths["locked_metrics"], index=False)
+    neighbor_metrics.to_parquet(paths["neighbor_metrics"], index=False)
     actions.to_parquet(paths["actions"], index=False)
+    fallback_actions.to_parquet(paths["fallback_actions"], index=False)
     paths["manifest"].write_text(
         json.dumps(
             {

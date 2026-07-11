@@ -18,6 +18,34 @@ class MomentumBacktestResult:
     fees: float
 
 
+def apply_minimum_holding_period(
+    current: dict[str, float],
+    target: dict[str, float],
+    holding_sessions: dict[str, int],
+) -> dict[str, float]:
+    """Keep under-30-day reductions and fit new targets into the remaining budget."""
+    blocked = {
+        direction: weight
+        for direction, weight in current.items()
+        if weight > target.get(direction, 0.0)
+        and not direction.startswith("money:")
+        and int(holding_sessions.get(direction, 0) * 7 / 5) < 30
+    }
+    available = max(1 - sum(blocked.values()), 0.0)
+    desired = {
+        direction: weight
+        for direction, weight in target.items()
+        if direction not in blocked and weight > 0
+    }
+    desired_total = sum(desired.values())
+    scaled = (
+        {direction: weight * available / desired_total for direction, weight in desired.items()}
+        if desired_total
+        else {}
+    )
+    return {**blocked, **scaled}
+
+
 def _signal_dates(dates: pd.DatetimeIndex, frequency: str) -> set[pd.Timestamp]:
     period = dates.to_period("M" if frequency == "monthly" else "2M")
     return set(pd.Series(dates, index=dates).groupby(period).max())
@@ -61,6 +89,11 @@ def _target_weights(
         if not choices.empty:
             leader = choices.nlargest(1, absolute).iloc[0]["direction"]
             target[leader] = target.get(leader, 0.0) + defensive_budget * fraction
+    unallocated = 1 - sum(target.values())
+    money = day.loc[day["asset_group"].eq("money")]
+    if unallocated > 0:
+        money_direction = money.iloc[0]["direction"] if not money.empty else "money:cash"
+        target[money_direction] = unallocated
     return target
 
 
@@ -91,6 +124,7 @@ def backtest_candidate(
     for day in dates:
         daily = frame.loc[frame["date"].eq(day)]
         if pending is not None:
+            pending = apply_minimum_holding_period(current, pending, holding_sessions)
             directions = set(current).union(pending)
             transaction_fee = 0.0
             for direction in directions:
@@ -122,13 +156,19 @@ def backtest_candidate(
         if day in signal_dates:
             pending = _target_weights(daily, candidate, current, drawdown)
             for direction, weight in pending.items():
-                row = daily.loc[daily["direction"].eq(direction)].iloc[0]
+                rows = daily.loc[daily["direction"].eq(direction)]
+                asset_group = "money" if rows.empty else rows.iloc[0].asset_group
+                mapping_class = (
+                    "货币基金/余额宝"
+                    if rows.empty
+                    else rows.iloc[0].get("mapping_class", direction)
+                )
                 target_rows.append(
                     {
                         "signal_date": day,
                         "direction": direction,
-                        "asset_group": row.asset_group,
-                        "mapping_class": row.get("mapping_class", direction),
+                        "asset_group": asset_group,
+                        "mapping_class": mapping_class,
                         "target_weight": weight,
                     }
                 )
@@ -136,6 +176,50 @@ def backtest_candidate(
         equity=pd.DataFrame(equity_rows),
         targets=pd.DataFrame(target_rows),
         turnover=total_turnover,
+        fees=total_fees,
+    )
+
+
+def backtest_static(
+    features: pd.DataFrame,
+    weights: dict[str, float],
+    *,
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+    fees: FundFeeModel | None = None,
+) -> MomentumBacktestResult:
+    """Buy and hold a fixed, direction-level fund allocation over one window."""
+    if sum(weights.values()) > 1 + 1e-12 or any(value < 0 for value in weights.values()):
+        raise ValueError("static weights must be non-negative and sum to at most one")
+    fees = fees or FundFeeModel()
+    frame = features.loc[features["date"].between(start, end)]
+    dates = pd.DatetimeIndex(frame["date"].unique()).sort_values()
+    component_values = dict(weights)
+    cash = 1 - sum(weights.values())
+    peak = 1.0
+    total_fees = 0.0
+    rows = []
+    for day in dates:
+        returns = (
+            frame.loc[frame["date"].eq(day)].set_index("direction")["direction_return"].to_dict()
+        )
+        for direction in component_values:
+            component_values[direction] *= 1 + returns.get(direction, 0.0)
+        invested = sum(component_values.values())
+        service_fee = fees.daily_service_fee(invested)
+        total_fees += service_fee
+        if invested > 0:
+            fee_multiplier = 1 - service_fee / invested
+            component_values = {
+                direction: value * fee_multiplier for direction, value in component_values.items()
+            }
+        equity = cash + sum(component_values.values())
+        peak = max(peak, equity)
+        rows.append({"date": day, "equity": equity, "drawdown": equity / peak - 1})
+    return MomentumBacktestResult(
+        equity=pd.DataFrame(rows),
+        targets=pd.DataFrame(),
+        turnover=float(sum(weights.values())),
         fees=total_fees,
     )
 
