@@ -31,3 +31,30 @@ def test_weak_market_reduces_total_exposure() -> None:
     targets = select_targets(_candidates(), StrategySettings(), market_strong=False)
 
     assert targets["weight"].sum() <= 0.5 + 1e-12
+
+
+def test_industry_preference_requires_strong_industry() -> None:
+    candidates = pd.DataFrame(
+        [
+            {
+                "code": "sz.000001",
+                "industry": "汽车",
+                "score": 0.7,
+                "tradable": True,
+                "industry_strength_rank": 0.8,
+            },
+            {
+                "code": "sz.000002",
+                "industry": "汽车",
+                "score": 0.7,
+                "tradable": True,
+                "industry_strength_rank": 0.4,
+            },
+        ]
+    )
+
+    targets = select_targets(candidates, StrategySettings(), market_strong=True)
+    scores = targets.set_index("code")["final_score"]
+
+    assert scores["sz.000001"] > scores["sz.000002"]
+    assert scores["sz.000002"] == 0.7

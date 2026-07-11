@@ -45,6 +45,22 @@ def test_future_prices_do_not_change_past_scores() -> None:
     )
 
 
+def test_future_prices_do_not_change_past_industry_strength() -> None:
+    frame = _market_frame()
+    baseline = compute_features(frame, StrategySettings())
+    changed = frame.copy()
+    last_date = changed["date"].max()
+    changed.loc[changed["date"] == last_date, "close"] *= 4
+
+    actual = compute_features(changed, StrategySettings())
+
+    columns = ["date", "code", "industry_strength_rank"]
+    pd.testing.assert_frame_equal(
+        baseline.loc[baseline["date"] < last_date, columns].reset_index(drop=True),
+        actual.loc[actual["date"] < last_date, columns].reset_index(drop=True),
+    )
+
+
 def test_market_regime_uses_only_prices_before_signal_date() -> None:
     dates = pd.date_range("2022-01-01", periods=220, freq="B")
     index_close = pd.Series(np.arange(220) + 100.0, index=dates)

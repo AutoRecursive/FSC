@@ -107,6 +107,17 @@ def compute_features(frame: pd.DataFrame, settings: StrategySettings) -> pd.Data
     result["score"] = 0.6 * result["momentum_rank"] + 0.4 * (
         1 - result["volatility_rank"]
     )
+    if "industry" not in result:
+        result["industry"] = "未知"
+    industry_strength = (
+        result.groupby(["date", "industry"], as_index=False)["momentum"]
+        .median()
+        .rename(columns={"momentum": "industry_strength"})
+    )
+    industry_strength["industry_strength_rank"] = industry_strength.groupby("date")[
+        "industry_strength"
+    ].rank(pct=True, method="average")
+    result = result.merge(industry_strength, on=["date", "industry"], how="left")
     valid = np.isfinite(result[["momentum", "volatility", "average_amount"]]).all(axis=1)
     source_tradable = result.get("tradable", pd.Series(True, index=result.index)).astype(bool)
     old_enough = result["listing_days"].ge(settings.minimum_listing_days)

@@ -34,10 +34,11 @@ def select_targets(
     if eligible.empty:
         return pd.DataFrame(columns=["code", "industry", "score", "final_score", "weight"])
 
-    eligible["final_score"] = (
-        eligible["score"]
-        + eligible["industry"].map(lambda value: _industry_bonus(value, settings.industry_tilt))
-    ).clip(0, 1 + settings.industry_tilt)
+    strength = eligible.get("industry_strength_rank", pd.Series(0.0, index=eligible.index))
+    bonus = eligible["industry"].map(lambda value: _industry_bonus(value, settings.industry_tilt))
+    eligible["final_score"] = (eligible["score"] + bonus.where(strength.ge(0.5), 0.0)).clip(
+        0, 1 + settings.industry_tilt
+    )
     eligible = eligible.sort_values(["final_score", "code"], ascending=[False, True])
 
     exposure = 1.0 if market_strong else settings.defensive_exposure
