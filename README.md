@@ -67,6 +67,15 @@ python experiments/multi_asset_defensive.py
 
 该实验优先控制回撤，不使用期权、期货、融券或杠杆 ETF。
 
+支付宝场外基金的四资产周/月对照：
+
+```powershell
+python experiments/alipay_fund_allocation.py
+```
+
+该实验将沪深 300、债券、黄金和货币 ETF 净值作为场外基金代理，并模拟持有期赎回费和
+C 类销售服务费。
+
 ## 示例研究
 
 沪深300 ETF 配对策略使用 `510300` 与 `159919` 的前复权日线、滚动对冲比率、价差 Z-score、下一交易日开盘执行、100 份整数交易单位和双边交易成本：

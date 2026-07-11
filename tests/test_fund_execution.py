@@ -10,6 +10,7 @@ def test_redemption_fee_depends_on_holding_days() -> None:
     assert fees.redemption_rate(7) == 0.005
     assert fees.redemption_rate(29) == 0.005
     assert fees.redemption_rate(30) == 0.0
+    assert FundFeeModel(redemption_multiplier=2).redemption_rate(6) == 0.03
 
 
 def test_redemption_cash_arrives_after_two_sessions() -> None:

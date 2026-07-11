@@ -7,14 +7,15 @@ from dataclasses import dataclass, field
 class FundFeeModel:
     annual_service_rate: float = 0.004
     subscription_rate: float = 0.0
+    redemption_multiplier: float = 1.0
 
     def redemption_rate(self, holding_days: int) -> float:
         if holding_days < 0:
             raise ValueError("holding_days must be non-negative")
         if holding_days < 7:
-            return 0.015
+            return 0.015 * self.redemption_multiplier
         if holding_days < 30:
-            return 0.005
+            return 0.005 * self.redemption_multiplier
         return 0.0
 
     def daily_service_fee(self, value: float) -> float:
