@@ -20,8 +20,10 @@ def plan_alipay_orders(
     current = positions[["direction", "value", "holding_days"]].copy()
     desired = targets[["direction", "target_weight"]].copy()
     frame = current.merge(desired, on="direction", how="outer")
-    frame["value"] = frame["value"].fillna(0.0)
-    frame["holding_days"] = frame["holding_days"].fillna(0).astype(int)
+    frame["value"] = pd.to_numeric(frame["value"], errors="coerce").astype("Float64").fillna(0.0)
+    frame["holding_days"] = (
+        pd.to_numeric(frame["holding_days"], errors="coerce").astype("Int64").fillna(0)
+    )
     frame["target_weight"] = frame["target_weight"].fillna(0.0)
     rows = []
     for row in frame.itertuples():

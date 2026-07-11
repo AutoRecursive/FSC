@@ -15,9 +15,7 @@ class OptimizationResult:
     def material(self) -> bool:
         excess_gain = self.median_excess_delta >= 0.02 and self.drawdown_improvement >= -0.02
         calmar_gain = self.calmar_delta >= 0.10 and self.turnover_increase <= 0.20
-        drawdown_gain = (
-            self.drawdown_improvement >= 0.03 and self.annual_return_delta >= -0.02
-        )
+        drawdown_gain = self.drawdown_improvement >= 0.03 and self.annual_return_delta >= -0.02
         return excess_gain or calmar_gain or drawdown_gain
 
 

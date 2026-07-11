@@ -40,9 +40,9 @@ def build_direction_history(
         raise ValueError("duplicate date/symbol bars")
     frame["prior_observations"] = frame.groupby("symbol").cumcount()
     frame["lagged_average_amount"] = frame.groupby("symbol", group_keys=False)["amount"].transform(
-        lambda values: values.shift(1).rolling(
-            liquidity_window, min_periods=liquidity_window
-        ).mean()
+        lambda values: (
+            values.shift(1).rolling(liquidity_window, min_periods=liquidity_window).mean()
+        )
     )
     frame["eligible"] = (
         frame["prior_observations"].ge(minimum_history)

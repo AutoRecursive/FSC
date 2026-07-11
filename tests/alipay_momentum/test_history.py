@@ -29,9 +29,7 @@ def _history() -> pd.DataFrame:
 
 def test_future_etf_never_backfills_direction_history():
     result = build_direction_history(_history(), minimum_history=20)
-    early = result.eligibility.loc[
-        result.eligibility.date < pd.Timestamp("2020-01-01"), "symbol"
-    ]
+    early = result.eligibility.loc[result.eligibility.date < pd.Timestamp("2020-01-01"), "symbol"]
     assert "new_etf" not in set(early)
 
 

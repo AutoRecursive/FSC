@@ -39,9 +39,7 @@ def test_recommendation_contains_direction_not_unverified_product_name():
     positions = pd.DataFrame(
         {"direction": ["a_share:沪深300"], "value": [30_000.0], "holding_days": [45]}
     )
-    sheet = build_action_sheet(
-        targets, positions, portfolio_value=100_000, as_of=date(2026, 7, 10)
-    )
+    sheet = build_action_sheet(targets, positions, portfolio_value=100_000, as_of=date(2026, 7, 10))
     assert sheet.loc[0, "mapping_class"] == "沪深300指数/ETF联接"
     assert sheet.loc[0, "action"] == "subscribe"
     assert sheet.loc[0, "amount"] == 20_000.0
