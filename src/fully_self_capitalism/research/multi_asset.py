@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+import numpy as np
 import pandas as pd
 
 
@@ -57,3 +58,67 @@ def trend_eligibility(prices: pd.DataFrame, settings: DefensiveSettings) -> pd.D
             states.append(active)
         result[column] = states
     return result
+
+
+def _scale_group(weights: pd.Series, members: list[str], cap: float) -> None:
+    total = float(weights.reindex(members, fill_value=0).sum())
+    if total > cap and total > 0:
+        weights.loc[members] *= cap / total
+
+
+def allocate_risk_budget(
+    returns: pd.DataFrame,
+    eligible: pd.Series,
+    specs: dict[str, AssetSpec],
+    settings: DefensiveSettings,
+) -> pd.Series:
+    """Allocate inverse-volatility weights under category and portfolio-risk caps."""
+    columns = [code for code in returns.columns if bool(eligible.get(code, False))]
+    weights = pd.Series(0.0, index=[*returns.columns, "cash"])
+    if not columns:
+        weights["cash"] = 1.0
+        return weights
+    sample = returns[columns].tail(max(settings.volatility_days, settings.covariance_days))
+    volatility = sample.tail(settings.volatility_days).std() * np.sqrt(252)
+    valid = volatility.loc[lambda values: values.gt(0) & values.notna()]
+    if valid.empty:
+        weights["cash"] = 1.0
+        return weights
+    inverse = 1 / valid
+    weights.loc[valid.index] = (inverse / inverse.sum()).clip(upper=0.3)
+
+    stock = [code for code in valid.index if specs[code].category == "stock"]
+    bonds = [code for code in valid.index if specs[code].category == "bond"]
+    gold = [code for code in valid.index if specs[code].category == "gold"]
+    industry = [code for code in stock if specs[code].industry]
+    _scale_group(weights, industry, 0.2)
+    _scale_group(weights, stock, 0.6)
+    _scale_group(weights, bonds, 0.8)
+    _scale_group(weights, gold, 0.2)
+
+    bond_total = float(weights[bonds].sum())
+    if bonds and bond_total < 0.2:
+        for code in bonds:
+            addition = min(0.2 - bond_total, 0.3 - weights[code])
+            weights[code] += max(addition, 0)
+            bond_total = float(weights[bonds].sum())
+            if bond_total >= 0.2:
+                break
+
+    active = weights.drop("cash").loc[lambda values: values.gt(0)]
+    covariance = sample[active.index].tail(settings.covariance_days).cov() * 252
+    portfolio_volatility = float(np.sqrt(active @ covariance @ active))
+    if portfolio_volatility > settings.target_volatility:
+        risk_assets = [code for code in active.index if specs[code].category in {"stock", "gold"}]
+        weights.loc[risk_assets] *= settings.target_volatility / portfolio_volatility
+        active = weights.drop("cash").loc[lambda values: values.gt(0)]
+        covariance = sample[active.index].tail(settings.covariance_days).cov() * 252
+        revised = float(np.sqrt(active @ covariance @ active))
+        if revised > settings.target_volatility:
+            weights.loc[active.index] *= settings.target_volatility / revised
+
+    weights["cash"] = max(1 - float(weights.drop("cash").sum()), 0.0)
+    total = float(weights.sum())
+    if total > 1 + 1e-12:
+        weights /= total
+    return weights
