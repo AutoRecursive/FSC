@@ -8,7 +8,13 @@ from pathlib import Path
 import pandas as pd
 
 from fully_self_capitalism.a_share.backtest import run_backtest
-from fully_self_capitalism.a_share.evaluation import evaluate_periods, render_report, split_periods
+from fully_self_capitalism.a_share.evaluation import (
+    evaluate_periods,
+    render_report,
+    risk_state_shares,
+    split_periods,
+    summarize_trading,
+)
 from fully_self_capitalism.a_share.models import CostModel, StrategySettings
 
 
@@ -55,6 +61,8 @@ def main() -> None:
                 str(year): float(group["equity"].iloc[-1] / group["equity"].iloc[0] - 1)
                 for year, group in yearly
             }
+            metrics["trading"] = summarize_trading(result.fills, result.equity)
+            metrics["risk_state_shares"] = risk_state_shares(result.equity)
             all_metrics[capital_key][scenario_name] = metrics
             stem = f"{capital_key}-{scenario_name}"
             result.equity.to_parquet(arguments.output / f"equity-{stem}.parquet", index=False)

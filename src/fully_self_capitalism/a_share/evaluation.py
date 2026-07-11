@@ -57,7 +57,7 @@ def render_report(
         metadata.get("industry_history_complete")
     )
     status = "可进入进一步复核" if complete else "探索性结果（数据覆盖不完整）"
-    labels = {"train": "训练期", "validation": "验证期", "test": "锁定测试"}
+    labels = {"train": "训练期", "validation": "验证期", "test": "诊断复核"}
     lines = ["# A 股只做多策略研究", "", f"> 结论等级：**{status}**", ""]
     lines.extend(
         [
@@ -74,6 +74,28 @@ def render_report(
             f"{float(values['max_drawdown']):.2%} | {ratio_text} | "
             f"{'是' if values['passed'] else '否'} |"
         )
+    if "trading" in metrics:
+        trading = metrics["trading"]
+        lines.extend(
+            [
+                "",
+                "## 交易与仓位",
+                "",
+                f"- 成交笔数：{int(trading['fills']):,}",
+                f"- 成交额：{float(trading['traded_value']):,.2f} 元",
+                f"- 费用：{float(trading['fees']):,.2f} 元",
+                f"- 年化成交额/平均净值：{float(trading['annual_turnover']):.2f}",
+            ]
+        )
+    if "risk_state_shares" in metrics:
+        shares = metrics["risk_state_shares"]
+        lines.extend(
+            [
+                f"- 0% 仓位占比：{float(shares.get('0.0', 0)):.2%}",
+                f"- 50% 仓位占比：{float(shares.get('0.5', 0)):.2%}",
+                f"- 100% 仓位占比：{float(shares.get('1.0', 0)):.2%}",
+            ]
+        )
     if not complete:
         lines.extend(
             [
@@ -83,6 +105,38 @@ def render_report(
             ]
         )
     return "\n".join(lines) + "\n"
+
+
+def summarize_trading(fills: pd.DataFrame, equity: pd.DataFrame) -> dict[str, float | int]:
+    """Summarize actual fills and scale traded value by time and account size."""
+    required_fills = {"value", "fee"}
+    missing_fills = required_fills.difference(fills.columns)
+    if missing_fills:
+        raise ValueError(f"missing fill columns: {sorted(missing_fills)}")
+    if equity.empty or "equity" not in equity:
+        raise ValueError("equity must contain observations")
+    traded_value = float(fills["value"].sum())
+    fees = float(fills["fee"].sum())
+    years = max(len(equity) / 252, 1 / 252)
+    average_equity = float(equity["equity"].mean())
+    annual_turnover = traded_value / average_equity / years if average_equity else 0.0
+    return {
+        "fills": int(len(fills)),
+        "traded_value": traded_value,
+        "fees": fees,
+        "annual_turnover": float(annual_turnover),
+    }
+
+
+def risk_state_shares(equity: pd.DataFrame) -> dict[str, float]:
+    """Return the fraction of observations spent at each allowed risk exposure."""
+    if "risk_exposure" not in equity or equity.empty:
+        raise ValueError("equity must contain risk_exposure observations")
+    invalid = set(equity["risk_exposure"].dropna().unique()).difference({0.0, 0.5, 1.0})
+    if invalid:
+        raise ValueError(f"invalid risk exposure values: {sorted(invalid)}")
+    shares = equity["risk_exposure"].value_counts(normalize=True)
+    return {str(value): float(shares.get(value, 0.0)) for value in (0.0, 0.5, 1.0)}
 
 
 def evaluate(equity: pd.DataFrame) -> dict[str, float | bool | int]:
