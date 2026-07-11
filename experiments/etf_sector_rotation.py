@@ -47,6 +47,7 @@ def run_study(
     )
     test_features = features.loc[masks["test"]].copy()
     representatives = proxies[["date", "sector", "representative_symbol"]]
+    locked_bars = bars.loc[bars["date"].ge(test_features["date"].min())].copy()
 
     metric_rows: list[dict[str, object]] = []
     equity_outputs: list[pd.DataFrame] = []
@@ -58,7 +59,7 @@ def run_study(
         scored = scored.loc[scored["date"].isin(rebalance_dates)]
         for model in ("momentum", "transmission", "combined"):
             result = backtest_rotation(
-                bars,
+                locked_bars,
                 scored,
                 model,
                 horizon=horizon,

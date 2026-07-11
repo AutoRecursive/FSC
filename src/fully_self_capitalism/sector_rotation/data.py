@@ -40,6 +40,7 @@ def canonicalize_etf_bars(bars: pd.DataFrame, spec: ETFSpec) -> pd.DataFrame:
     frame["exchange"] = spec.exchange
     frame["sector"] = spec.sector
     frame["name"] = spec.name
+    frame["tradable"] = frame["open"].gt(0) & frame["close"].gt(0) & frame["volume"].gt(0)
     return frame.sort_values("date").reset_index(drop=True)
 
 

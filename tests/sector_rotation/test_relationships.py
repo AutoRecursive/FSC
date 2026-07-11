@@ -3,6 +3,7 @@ import pandas as pd
 
 from fully_self_capitalism.sector_rotation.models import RotationSettings
 from fully_self_capitalism.sector_rotation.relationships import (
+    _requires_bootstrap,
     benjamini_hochberg,
     discover_relationships,
 )
@@ -56,3 +57,8 @@ def test_benjamini_hochberg_is_monotone_and_caps_values():
     assert np.all(np.diff(ordered) >= 0)
     assert np.all((adjusted >= 0) & (adjusted <= 1))
     assert adjusted[0] <= 0.01
+
+
+def test_bootstrap_is_reserved_for_analytic_candidates():
+    assert _requires_bootstrap(0.05)
+    assert not _requires_bootstrap(0.50)

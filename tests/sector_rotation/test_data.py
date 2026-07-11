@@ -26,6 +26,7 @@ def test_canonical_data_has_amount_and_catalog_metadata():
         "amount": 22_000.0,
     }
     assert not result["amount_estimated"].any()
+    assert result["tradable"].all()
 
 
 def test_missing_amount_converts_tencent_lots_to_fund_units():

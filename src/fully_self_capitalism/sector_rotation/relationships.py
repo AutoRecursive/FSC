@@ -2,6 +2,7 @@
 
 import numpy as np
 import pandas as pd
+from scipy.stats import t as student_t
 
 from .models import RotationSettings
 
@@ -21,9 +22,9 @@ def benjamini_hochberg(p_values: np.ndarray) -> np.ndarray:
 
 
 def _pair_data(frame: pd.DataFrame, source: str, target: str, horizon: int) -> pd.DataFrame:
-    signal = frame.loc[
-        frame["sector"].eq(source), ["date", f"relative_return_{horizon}"]
-    ].rename(columns={f"relative_return_{horizon}": "source_signal"})
+    signal = frame.loc[frame["sector"].eq(source), ["date", f"relative_return_{horizon}"]].rename(
+        columns={f"relative_return_{horizon}": "source_signal"}
+    )
     target_rows = frame.loc[
         frame["sector"].eq(target),
         [
@@ -52,20 +53,57 @@ def _coefficient(data: pd.DataFrame) -> float:
     return float(np.linalg.lstsq(matrix, data["target_forward"], rcond=None)[0][1])
 
 
+def _analytic_p_value(data: pd.DataFrame) -> float:
+    columns = ["source_signal", "target_self", "market_return", "market_volatility"]
+    predictors = data[columns].astype(float)
+    scales = predictors.std(ddof=0).replace(0, 1)
+    design = (predictors - predictors.mean()) / scales
+    matrix = np.column_stack([np.ones(len(design)), design.to_numpy()])
+    target = data["target_forward"].to_numpy()
+    coefficients, _, _, _ = np.linalg.lstsq(matrix, target, rcond=None)
+    residuals = target - matrix @ coefficients
+    degrees = max(len(target) - matrix.shape[1], 1)
+    covariance = np.linalg.pinv(matrix.T @ matrix) * (residuals @ residuals / degrees)
+    standard_error = float(np.sqrt(max(covariance[1, 1], 0)))
+    if standard_error == 0:
+        return 0.0 if coefficients[1] else 1.0
+    statistic = abs(float(coefficients[1]) / standard_error)
+    return float(2 * student_t.sf(statistic, degrees))
+
+
+def _requires_bootstrap(analytic_p_value: float) -> bool:
+    """Conservatively reserve expensive block bootstrap for plausible relationships."""
+    return analytic_p_value <= 0.10
+
+
 def _bootstrap_p_value(
     data: pd.DataFrame, observed: float, settings: RotationSettings, seed_offset: int
 ) -> float:
     rng = np.random.default_rng(settings.random_seed + seed_offset)
     count = len(data)
     block = min(settings.bootstrap_block, count)
-    coefficients = []
-    for _ in range(settings.bootstrap_resamples):
-        indices: list[int] = []
-        while len(indices) < count:
-            start = int(rng.integers(0, max(count - block + 1, 1)))
-            indices.extend(range(start, min(start + block, count)))
-        coefficients.append(_coefficient(data.iloc[indices[:count]]))
-    values = np.asarray(coefficients)
+    controls = data[["target_self", "market_return", "market_volatility"]].astype(float)
+    controls = (controls - controls.mean()) / controls.std(ddof=0).replace(0, 1)
+    control_matrix = np.column_stack([np.ones(count), controls.to_numpy()])
+    source = data["source_signal"].to_numpy(dtype=float)
+    source = (source - source.mean()) / (source.std() or 1)
+    target = data["target_forward"].to_numpy(dtype=float)
+    source_residual = (
+        source - control_matrix @ np.linalg.lstsq(control_matrix, source, rcond=None)[0]
+    )
+    target_residual = (
+        target - control_matrix @ np.linalg.lstsq(control_matrix, target, rcond=None)[0]
+    )
+
+    blocks_needed = int(np.ceil(count / block))
+    starts = rng.integers(0, count, size=(settings.bootstrap_resamples, blocks_needed))
+    offsets = np.arange(block)
+    indices = (starts[..., None] + offsets) % count
+    indices = indices.reshape(settings.bootstrap_resamples, -1)[:, :count]
+    sampled_source = source_residual[indices]
+    numerator = (sampled_source * target_residual[indices]).sum(axis=1)
+    denominator = (sampled_source * sampled_source).sum(axis=1)
+    values = np.divide(numerator, denominator, out=np.zeros_like(numerator), where=denominator > 0)
     opposite = np.mean(values <= 0) if observed > 0 else np.mean(values >= 0)
     return float(min(1.0, 2 * (opposite + 1 / (len(values) + 1))))
 
@@ -97,8 +135,12 @@ def discover_relationships(
                     continue
                 coefficient = _coefficient(train_pair)
                 validation_coefficient = _coefficient(validation_pair)
-                p_value = _bootstrap_p_value(train_pair, coefficient, settings, seed_offset)
-                seed_offset += 1
+                analytic_p_value = _analytic_p_value(train_pair)
+                if _requires_bootstrap(analytic_p_value):
+                    p_value = _bootstrap_p_value(train_pair, coefficient, settings, seed_offset)
+                    seed_offset += 1
+                else:
+                    p_value = 1.0
                 rows.append(
                     {
                         "source": source,
@@ -107,6 +149,7 @@ def discover_relationships(
                         "coefficient": coefficient,
                         "validation_coefficient": validation_coefficient,
                         "p_value": p_value,
+                        "analytic_p_value": analytic_p_value,
                         "effect_bps": coefficient * 10_000,
                         "rolling_consistency": _rolling_consistency(
                             validation_pair, np.sign(coefficient)

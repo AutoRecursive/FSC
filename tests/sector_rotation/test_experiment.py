@@ -32,5 +32,8 @@ def test_study_writes_all_horizons_and_model_metrics(tmp_path):
     metrics = pd.read_parquet(tmp_path / "metrics.parquet")
     assert set(metrics.horizon) == {5, 10, 20}
     assert {"momentum", "transmission", "combined"} <= set(metrics.model)
+    equity = pd.read_parquet(tmp_path / "equity.parquet")
+    manifest = pd.read_json(tmp_path / "manifest.json", typ="series")
+    assert equity.date.min() > pd.Timestamp(manifest["split"]["validation_end"])
     assert (tmp_path / "relationships.parquet").exists()
     assert (tmp_path / "manifest.json").exists()
