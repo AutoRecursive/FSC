@@ -30,6 +30,9 @@ class StrategySettings:
     risk_volatility_quantile: float = 0.8
     minimum_listing_days: int = 250
     holdings: int = 8
+    buy_rank: int = 8
+    hold_rank: int = 20
+    minimum_holding_days: int = 20
     max_stock_weight: float = 0.15
     max_industry_weight: float = 0.35
     lot_size: int = 100
@@ -47,6 +50,9 @@ class StrategySettings:
             "risk_percentile_window",
             "minimum_listing_days",
             "holdings",
+            "buy_rank",
+            "hold_rank",
+            "minimum_holding_days",
             "lot_size",
         )
         for name in positive_integers:
@@ -60,5 +66,7 @@ class StrategySettings:
                 raise ValueError(f"{name} must be in (0, 1]")
         if self.industry_tilt < 0:
             raise ValueError("industry_tilt must be non-negative")
+        if self.buy_rank > self.hold_rank:
+            raise ValueError("buy_rank must not exceed hold_rank")
         if not 0 < self.risk_volatility_quantile < 1:
             raise ValueError("risk_volatility_quantile must be in (0, 1)")

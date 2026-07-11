@@ -61,3 +61,72 @@ def select_targets(
     return result[["code", "industry", "score", "final_score", "weight"]].reset_index(
         drop=True
     )
+
+
+def select_buffered_targets(
+    candidates: pd.DataFrame,
+    settings: StrategySettings,
+    *,
+    risk_exposure: float,
+    current_holdings: set[str],
+    holding_days: dict[str, int],
+) -> pd.DataFrame:
+    """Keep buffered holdings, then fill vacancies from the strict buy list."""
+    columns = ["code", "industry", "score", "final_score", "weight"]
+    if risk_exposure not in {0.0, 0.5, 1.0}:
+        raise ValueError("risk_exposure must be 0, 0.5, or 1")
+    if risk_exposure == 0:
+        return pd.DataFrame(columns=columns)
+    required = {"code", "industry", "score", "tradable"}
+    missing = required.difference(candidates.columns)
+    if missing:
+        raise ValueError(f"missing columns: {sorted(missing)}")
+
+    eligible = candidates.loc[candidates["tradable"].astype(bool)].copy()
+    if eligible.empty:
+        return pd.DataFrame(columns=columns)
+    strength = eligible.get("industry_strength_rank", pd.Series(0.0, index=eligible.index))
+    bonus = eligible["industry"].map(lambda value: _industry_bonus(value, settings.industry_tilt))
+    eligible["final_score"] = (eligible["score"] + bonus.where(strength.ge(0.5), 0.0)).clip(
+        0, 1 + settings.industry_tilt
+    )
+    eligible = eligible.sort_values(["final_score", "code"], ascending=[False, True]).reset_index(
+        drop=True
+    )
+    eligible["rank"] = eligible.index + 1
+    by_code = eligible.set_index("code", drop=False)
+
+    retained: list[str] = []
+    for code in current_holdings:
+        if code not in by_code.index:
+            continue
+        rank = int(by_code.loc[code, "rank"])
+        if rank <= settings.hold_rank or holding_days.get(code, 0) < settings.minimum_holding_days:
+            retained.append(code)
+    retained.sort(key=lambda code: (int(by_code.loc[code, "rank"]), code))
+
+    ordered = retained.copy()
+    buy_candidates = eligible.loc[eligible["rank"] <= settings.buy_rank, "code"]
+    for code in buy_candidates:
+        if code not in ordered:
+            ordered.append(code)
+        if len(ordered) == settings.holdings:
+            break
+
+    weight = min(settings.max_stock_weight, risk_exposure / settings.holdings)
+    industry_weights: defaultdict[str, float] = defaultdict(float)
+    selected: list[pd.Series] = []
+    for code in ordered:
+        row = by_code.loc[code]
+        industry = str(row["industry"])
+        if industry_weights[industry] + weight > settings.max_industry_weight + 1e-12:
+            continue
+        selected.append(row)
+        industry_weights[industry] += weight
+        if len(selected) == settings.holdings:
+            break
+    if not selected:
+        return pd.DataFrame(columns=columns)
+    result = pd.DataFrame(selected)
+    result["weight"] = weight
+    return result[columns].reset_index(drop=True)
